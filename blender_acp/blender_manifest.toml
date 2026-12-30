@@ -1,0 +1,18 @@
+schema_version = "1.0.0"
+
+id = "blender_acp"
+version = "0.2.0"
+name = "Blender ACP Assistant"
+tagline = "Bring ACP CLI agents into Blender with live selection context"
+maintainer = "Blender ACP Contributors"
+type = "add-on"
+
+blender_version_min = "4.2.0"
+license = [
+  "SPDX:GPL-3.0-or-later",
+]
+tags = ["3D View", "Development", "System"]
+
+[permissions]
+network = "Run localhost 127.0.0.1 loopback bridge for embedded MCP tools"
+files = "Launch local ACP CLI agents and access approved workspace files"
