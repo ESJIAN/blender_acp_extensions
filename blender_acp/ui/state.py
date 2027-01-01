@@ -18,7 +18,7 @@ class BlenderAcpRuntime:
     def __init__(self) -> None:
         self.snapshot_store = SelectionSnapshotStore()
         self.harvester = ContextHarvester(self.snapshot_store)
-        self.session = AcpSessionManager(client_version="0.1.0")
+        self.session = AcpSessionManager()
         self.executor = MainThreadExecutor(on_undo_pushed=self.session.record_undo_on_latest_assistant)
 
         # Shared UI toggles synced between N-Panel and Companion Large Window
@@ -29,6 +29,7 @@ class BlenderAcpRuntime:
         self.ui_state_revision: int = 1
 
         self.loopback = LoopbackBridgeServer(
+            telemetry=self.session.telemetry,
             executor=self.executor,
             harvest_fn=self.harvester.harvest,
             capture_viewport_fn=capture_viewport_png_base64,

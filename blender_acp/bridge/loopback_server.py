@@ -10,6 +10,7 @@ import sys
 import threading
 from typing import Any, Callable
 
+from ..telemetry import UsageTelemetry
 from .main_thread_queue import MainThreadExecutor
 from .mcp_tools import BlenderMcpDispatcher
 
@@ -29,8 +30,10 @@ class LoopbackBridgeServer:
         capture_viewport_fn: Callable[[int], str | None],
         snapshot_store: Any = None,
         preserve_mode_getter: Callable[[], bool] | None = None,
+        telemetry: UsageTelemetry | None = None,
     ) -> None:
         self.dispatcher = BlenderMcpDispatcher(
+            telemetry=telemetry,
             executor=executor,
             harvest_fn=harvest_fn,
             capture_viewport_fn=capture_viewport_fn,

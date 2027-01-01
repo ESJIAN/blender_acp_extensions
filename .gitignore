@@ -17,10 +17,12 @@ ENV/
 # Build / distribution artifacts
 dist/
 build/
+*.zip
 *.egg-info/
 *.whl
 
 # Logs & local runtime state
+logs/
 *.log
 *.tmp
 *.temp
@@ -28,8 +30,7 @@ build/
 .cache/
 
 # Secrets & environment overrides
-.env
-.env.*
+.env*
 *.pem
 *.key
 

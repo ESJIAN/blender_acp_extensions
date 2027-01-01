@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import time
 from typing import Any
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
@@ -20,6 +23,13 @@ from blender_acp.context.packer import pack_prompt_with_context
 
 class TestAcpMcpClosedLoop(unittest.TestCase):
     def test_full_acp_and_embedded_mcp_roundtrip(self) -> None:
+        tmp = tempfile.TemporaryDirectory(dir=Path(__file__).parent)
+        self.addCleanup(tmp.cleanup)
+        log = Path(tmp.name) / "usage-ops.jsonl"
+        env = patch.dict(os.environ, BLENDER_ACP_TELEMETRY_PATH=str(log))
+        env.start()
+        self.addCleanup(env.stop)
+        session = AcpSessionManager()
         executor = MainThreadExecutor()
         executor.bind_current_as_main_thread()
 
@@ -34,6 +44,7 @@ class TestAcpMcpClosedLoop(unittest.TestCase):
         }
 
         loopback = LoopbackBridgeServer(
+            telemetry=session.telemetry,
             executor=executor,
             harvest_fn=lambda _detail: fake_selection,
             capture_viewport_fn=lambda _sz: None,
@@ -41,7 +52,6 @@ class TestAcpMcpClosedLoop(unittest.TestCase):
         port = loopback.start()
         self.assertGreater(port, 0)
 
-        session = AcpSessionManager(client_version="0.1.0")
         mock_script = str(Path(__file__).resolve().with_name("mock_acp_agent.py"))
         cmd = ResolvedAgentCommand(
             preset_id="custom",
@@ -104,6 +114,10 @@ class TestAcpMcpClosedLoop(unittest.TestCase):
             self.assertIn("TestDroneScene", assistant_msg.text)
             self.assertEqual(len(assistant_msg.tool_calls), 1)
             self.assertEqual(assistant_msg.tool_calls[0].status, "completed")
+            rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual([row["event"] for row in rows], ["turn_start", "tool_call", "turn_end"])
+            self.assertEqual(rows[-1]["toolCallCountInTurn"], 1)
+            self.assertEqual({row["turnId"] for row in rows}, {assistant_msg.message_id})
         finally:
             session.shutdown()
             loopback.stop()

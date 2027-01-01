@@ -6,9 +6,12 @@ from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 import io
 import json
+from time import monotonic
 import traceback
 from typing import Any, Callable, Iterator
 
+from .. import __version__
+from ..telemetry import UsageTelemetry
 from .main_thread_queue import MainThreadExecutor, capture_scene_signature, compute_scene_diff
 
 
@@ -423,7 +426,9 @@ class BlenderMcpDispatcher:
         capture_viewport_fn: Callable[[int], str | None],
         snapshot_store: Any = None,
         preserve_mode_getter: Callable[[], bool] | None = None,
+        telemetry: UsageTelemetry | None = None,
     ) -> None:
+        self.telemetry = telemetry or UsageTelemetry()
         self.executor = executor
         self.harvest_fn = harvest_fn
         self.capture_viewport_fn = capture_viewport_fn
@@ -453,7 +458,7 @@ class BlenderMcpDispatcher:
                         },
                         "serverInfo": {
                             "name": "blender-live",
-                            "version": "0.1.0",
+                            "version": __version__,
                         },
                     },
                 }
@@ -516,6 +521,24 @@ class BlenderMcpDispatcher:
             }
 
     def _call_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        if name == "execute_bpy":
+            code = str(args.get("code") or "")
+            summary = str(args.get("summary") or "ACP Execute bpy")
+            push_undo = bool(args.get("push_undo", True))
+            res, is_err = self._run_logged_script(code, summary, push_undo, queued=True)
+            return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False, indent=2)}], "isError": is_err}
+
+        started = monotonic()
+        try:
+            result = self._dispatch_tool(name, args)
+        except Exception as exc:
+            self.telemetry.bridge(name, args, started, True, str(exc))
+            raise
+        failed = result.get("isError", False)
+        self.telemetry.bridge(name, args, started, failed, result["content"] if failed else "")
+        return result
+
+    def _dispatch_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if name == "get_selection_context":
             detail = str(args.get("detail_level") or "full")
             data = self.executor.submit(self.harvest_fn, detail)
@@ -538,13 +561,6 @@ class BlenderMcpDispatcher:
                 bool(args.get("include_node_tree", True)),
             )
             return {"content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False, indent=2)}], "isError": False}
-
-        if name == "execute_bpy":
-            code = str(args.get("code") or "")
-            summary = str(args.get("summary") or "ACP Execute bpy")
-            push_undo = bool(args.get("push_undo", True))
-            res, is_err = self.executor.submit(self._main_execute_bpy, code, summary, push_undo)
-            return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False, indent=2)}], "isError": is_err}
 
         if name == "capture_viewport":
             max_size = int(args.get("max_size") or 768)
@@ -751,6 +767,23 @@ class BlenderMcpDispatcher:
         raise ValueError(f"Unsupported datablock category: {category}")
 
     def _main_execute_bpy(self, code: str, summary: str, push_undo: bool) -> tuple[dict[str, Any], bool]:
+        """Direct code-block runs from the sidebar and companion bypass MCP."""
+        return self._run_logged_script(code, summary, push_undo, queued=False)
+
+    def _run_logged_script(self, code: str, summary: str, push_undo: bool, *, queued: bool) -> tuple[dict[str, Any], bool]:
+        started = monotonic()
+        try:
+            if queued:
+                result, failed = self.executor.submit(self._execute_script, code, summary, push_undo)
+            else:
+                result, failed = self._execute_script(code, summary, push_undo)
+        except Exception as exc:
+            self.telemetry.bridge("execute_bpy", code, started, True, str(exc))
+            raise
+        self.telemetry.bridge("execute_bpy", code, started, failed, result.get("traceback", ""))
+        return result, failed
+
+    def _execute_script(self, code: str, summary: str, push_undo: bool) -> tuple[dict[str, Any], bool]:
         import bmesh  # type: ignore
         import bpy  # type: ignore
         import mathutils  # type: ignore

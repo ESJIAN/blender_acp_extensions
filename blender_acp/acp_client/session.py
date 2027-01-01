@@ -8,6 +8,8 @@ import threading
 from typing import Any
 from uuid import uuid4
 
+from .. import __version__
+from ..telemetry import UsageTelemetry
 from .presets import ResolvedAgentCommand
 from .schema import (
     ACP_PROTOCOL_VERSION,
@@ -34,7 +36,8 @@ BLENDER_SYSTEM_PROMPT_HINT = (
 class AcpSessionManager:
     """Manages an ACP subprocess, session state, streaming messages, and permission futures on a background loop."""
 
-    def __init__(self, client_version: str = "0.1.0") -> None:
+    def __init__(self, client_version: str = __version__) -> None:
+        self.telemetry = UsageTelemetry()
         self.client_version = client_version
         self._lock = threading.RLock()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -163,6 +166,7 @@ class AcpSessionManager:
             )
             self.messages.append(user_msg)
             self.messages.append(assistant_msg)
+            self.telemetry.start(self.session_id, assistant_msg.message_id, user_text)
             self.status = "busy"
             self.status_detail = "Agent 思考与执行中..."
             self.last_error = ""
@@ -379,6 +383,7 @@ class AcpSessionManager:
                 self._bump()
 
     def _finish_streaming_msg(self, msg_id: str, stop_reason: str = "", error_note: str = "") -> None:
+        self.telemetry.end(msg_id, stop_reason, error_note or self.last_error)
         for msg in reversed(self.messages):
             if msg.message_id == msg_id:
                 msg.is_streaming = False
@@ -469,6 +474,8 @@ class AcpSessionManager:
                         )
                         target.tool_calls.append(existing)
                     else:
+                        if update.get("name"):
+                            existing.name = str(update["name"])
                         if update.get("title"):
                             existing.title = str(update["title"])
                         if update.get("status"):
@@ -476,6 +483,7 @@ class AcpSessionManager:
                         if update.get("kind"):
                             existing.kind = str(update["kind"])
                     preview = self._extract_content_text(update.get("content"))
+                    self.telemetry.update(target.message_id, existing, update, preview)
                     if preview:
                         existing.output_preview = preview[-240:]
                     self._bump()

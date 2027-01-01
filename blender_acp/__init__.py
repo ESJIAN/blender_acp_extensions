@@ -11,6 +11,8 @@ import atexit
 import time
 from typing import Any
 
+__version__ = "0.2.1"
+
 from .preferences import build_preferences_class
 from .ui.operators import build_operator_classes
 from .ui.panels import build_panel_classes
